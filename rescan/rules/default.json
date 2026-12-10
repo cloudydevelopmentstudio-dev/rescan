@@ -1,0 +1,64 @@
+[
+  {
+    "name": "upx_packer",
+    "severity": "medium",
+    "description": "UPX packer stub or section names",
+    "patterns": { "name0": { "text": "UPX0" }, "name1": { "text": "UPX1" }, "magic": { "text": "UPX!" } },
+    "condition": 2
+  },
+  {
+    "name": "powershell_download_cradle",
+    "severity": "high",
+    "description": "PowerShell command that downloads and runs code",
+    "patterns": {
+      "iex": { "regex": "(?i)(iex|invoke-expression)", "wide": false },
+      "dl": { "regex": "(?i)(downloadstring|downloadfile|invoke-webrequest|net\\.webclient)" },
+      "ps": { "text": "powershell", "nocase": true, "wide": true }
+    },
+    "condition": "all"
+  },
+  {
+    "name": "shadow_copy_deletion",
+    "severity": "critical",
+    "description": "Deletes Windows shadow copies, the classic first step of ransomware",
+    "patterns": {
+      "vss": { "regex": "(?i)vssadmin(\\.exe)?\\s+delete\\s+shadows" },
+      "wmic": { "regex": "(?i)wmic(\\.exe)?\\s+shadowcopy\\s+delete" },
+      "bcd": { "regex": "(?i)bcdedit(\\.exe)?\\s+/set\\s+\\{default\\}\\s+recoveryenabled\\s+no" }
+    },
+    "condition": "any"
+  },
+  {
+    "name": "metasploit_reverse_shell",
+    "severity": "critical",
+    "description": "Byte sequences of common Metasploit x86/x64 shellcode stubs",
+    "patterns": {
+      "x86_block_api": { "hex": "FC E8 82 00 00 00 60 89 E5 31 C0 64 8B 50 30" },
+      "x64_block_api": { "hex": "FC 48 83 E4 F0 E8 C0 00 00 00 41 51 41 50 52" }
+    },
+    "condition": "any"
+  },
+  {
+    "name": "browser_credential_theft",
+    "severity": "high",
+    "description": "References browser credential stores together with the API that decrypts them",
+    "patterns": {
+      "chrome": { "text": "Login Data", "wide": true },
+      "firefox": { "text": "logins.json", "wide": true },
+      "dpapi": { "text": "CryptUnprotectData" }
+    },
+    "condition": 2
+  },
+  {
+    "name": "anti_vm_checks",
+    "severity": "medium",
+    "description": "Looks for virtual machine or sandbox artefacts",
+    "patterns": {
+      "vbox": { "text": "VBoxService", "nocase": true, "wide": true },
+      "vmware": { "text": "vmtoolsd", "nocase": true, "wide": true },
+      "sandboxie": { "text": "SbieDll.dll", "nocase": true, "wide": true },
+      "qemu": { "text": "QEMU HARDDISK", "nocase": true, "wide": true }
+    },
+    "condition": 2
+  }
+]

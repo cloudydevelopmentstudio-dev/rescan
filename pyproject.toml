@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rescan"
+version = "0.1.0"
+description = "Static triage of Windows (PE) and Linux (ELF) executables: parsing, heuristics, indicators and rules, as a library, CLI and HTTP API."
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = ["fastapi>=0.115", "python-multipart>=0.0.9", "uvicorn[standard]>=0.30"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.5"]
+
+[project.scripts]
+rescan = "rescan.__main__:main"
+
+[tool.setuptools.package-data]
+rescan = ["rules/*.json"]
+
+[tool.setuptools.packages.find]
+include = ["rescan*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tests"]
+python_files = ["formats.py", "verdicts.py", "robustness.py", "service.py"]
+
+[tool.ruff]
+line-length = 190
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+ignore = ["S101", "S324", "B008", "E731"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E702", "S311", "B007"]
