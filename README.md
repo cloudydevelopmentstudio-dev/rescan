@@ -227,6 +227,20 @@ ruff check .
 - Rules don't support offsets or file-size conditions.
 - Optional sandbox hand-off for files that static analysis can't decide.
 
+## Fuzzing
+
+`tests/fuzzing.py` uses Hypothesis on everything an uploaded file or an API call reaches: the PE and ELF parsers through `analyze()` (random bytes, byte-mutated valid executables, and header fields such as counts, offsets and sizes set to 0, 0xFFFF and 0xFFFFFFFF), the rule compiler and matcher (rules built from a grammar that includes nested and adjacent repetitions, hostile data such as a long run of `a`), indicator extraction, and the HTTP API. The invariants: nothing raises, nothing takes more than a second or two, no 500.
+
+Measured run, `FUZZ_EXAMPLES=15000 pytest tests/fuzzing.py`: **105,000 generated inputs in 2 minutes 24 seconds, no failures.** It found five real bugs on the way, all fixed and pinned by regression tests:
+
+- regexes with a repetition inside a repetition, such as `(a+)+$`, or alternatives inside a repetition, were accepted and could take exponential time; they are refused when the rule is created;
+- **`(a)*([ab]){1,20}!` took 5.8 seconds on 5 KB.** Refusing dangerous shapes is a losing game, because with plain `re.search` any unbounded repetition is quadratic on a long input. Every search now runs under a timeout (the `regex` module takes one, `re` does not); a rule that runs out of budget is skipped and shows up in the report as `rule.<name>.timeout` instead of freezing the scan;
+- a lone surrogate in a rule (`"\ud800"` is valid JSON) raised `UnicodeEncodeError` instead of `RuleError`;
+- `compile_rule(None)` raised `AttributeError`;
+- a body containing `-Infinity` made FastAPI's default validation handler answer 500 while it tried to echo the input back; validation errors no longer contain the client's input.
+
+The normal `pytest` run uses a small size.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).

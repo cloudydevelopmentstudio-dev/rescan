@@ -8,7 +8,7 @@ import time
 
 from builders import build_elf, build_pe
 from fastapi.testclient import TestClient
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, Phase, given, settings
 from hypothesis import strategies as st
 
 from rescan.analyze import analyze
@@ -17,7 +17,8 @@ from rescan.indicators import extract_indicators, extract_strings
 from rescan.rules import RuleError, compile_rule, evaluate
 
 N = int(os.environ.get("FUZZ_EXAMPLES", "300"))
-FUZZ = settings(max_examples=N, deadline=None, database=None, suppress_health_check=list(HealthCheck))
+# no shrinking phase: a slow input (the thing we hunt for) would make every shrink step slow too
+FUZZ = settings(max_examples=N, deadline=None, database=None, suppress_health_check=list(HealthCheck), phases=[Phase.explicit, Phase.generate])
 COUNT: dict[str, int] = {}
 
 
@@ -128,7 +129,7 @@ def client() -> TestClient:
     global _client
     if _client is None:
         _client = TestClient(create_app(":memory:", api_keys=[USER], admin_keys=[ADMIN], max_bytes=64 * 1024, rate_per_minute=10**9),
-                             raise_server_exceptions=False)
+                             raise_server_exceptions=False).__enter__()  # one portal thread, not one per request
     return _client
 
 
@@ -166,3 +167,29 @@ def test_regression_redos_shapes_are_refused_and_normal_patterns_kept():
         compile_rule({"name": "sur", "patterns": {"p": {"text": "\ud800"}}})
     with pytest.raises(RuleError):
         compile_rule(None)
+
+
+def test_regression_slow_regexes_are_cut_off_by_a_timeout():
+    """The fuzzer found (a)*([ab]){1,20}! taking 5.8 s on 5 KB with re.search. Searches now run under a timeout,
+    and a rule that runs out of budget is skipped and reported, not allowed to freeze the scan."""
+    import rescan.rules as rules_module
+
+    slow = compile_rule({"name": "slowrule", "patterns": {"p": {"regex": "(a)*([ab]){1,20}!"}}})
+    start = time.perf_counter()
+    evaluate(slow, b"a" * 5000)
+    assert time.perf_counter() - start < 1
+    tiny = compile_rule({"name": "tinybudget", "patterns": {"p": {"regex": "a*b"}, "q": {"regex": "zz"}}})
+    saved, rules_module.REGEX_BUDGET_S = rules_module.REGEX_BUDGET_S, 1e-9
+    try:
+        hits, timed_out = rules_module.evaluate_detailed(tiny, b"a" * 5_000_000)
+        report = analyze(b"MZ" + b"a" * 1000, [tiny])
+    finally:
+        rules_module.REGEX_BUDGET_S = saved
+    assert hits is None and timed_out
+    assert any(f["id"] == "rule.tinybudget.timeout" for f in report["findings"])
+
+
+def test_regression_infinity_in_a_body_is_a_422_not_a_500():
+    """-Infinity in a JSON body crashed the default validation error handler (found by fuzzing); errors no longer echo input."""
+    r = client().post("/v1/rules", content=b'[{"a": -Infinity}]', headers={"x-api-key": ADMIN, "content-type": "application/json"})
+    assert r.status_code in (400, 422) and "Infinity" not in r.text

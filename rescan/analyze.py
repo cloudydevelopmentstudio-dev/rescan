@@ -11,7 +11,7 @@ from .elf import is_elf, parse_elf
 from .indicators import extract_indicators, extract_strings
 from .pe import is_pe, parse_pe
 from .reader import ParseError, entropy
-from .rules import Rule, evaluate
+from .rules import Rule, evaluate_detailed
 
 WEIGHTS = {"info": 0, "low": 5, "medium": 15, "high": 30, "critical": 50}
 
@@ -155,7 +155,9 @@ def analyze(data: bytes, rules: list[Rule] = ()) -> dict:
 
     matches = []
     for rule in rules:
-        hits = evaluate(rule, data)
+        hits, timed_out = evaluate_detailed(rule, data)
+        if timed_out:
+            _finding(findings, f"rule.{rule.name}.timeout", "info", f"Rule {rule.name} was skipped", "its patterns ran past the time budget on this file")
         if hits is not None:
             matches.append({"rule": rule.name, "severity": rule.severity, "patterns": hits, "description": rule.description})
             _finding(findings, f"rule.{rule.name}", rule.severity, f"Rule {rule.name} matched", rule.description or ", ".join(hits))

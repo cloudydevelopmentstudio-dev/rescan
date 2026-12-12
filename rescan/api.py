@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from .analyze import analyze
@@ -90,6 +91,13 @@ def load_builtin_rules() -> list[dict]:
 def create_app(db_path: str = ":memory:", api_keys: list[str] | None = None, admin_keys: list[str] | None = None,
                max_bytes: int = 32 * 1024 * 1024, rate_per_minute: int = 30) -> FastAPI:
     app = FastAPI(title="rescan", version="0.1.0", description="Static triage for Windows and Linux executables.")
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request: Request, exc: RequestValidationError):
+        # Never echo the client's input back: it can be unserializable (a body containing -Infinity made the
+        # default handler answer 500; found by fuzzing) and reflecting input is how injection payloads travel.
+        errors = [{"loc": list(e.get("loc", ())), "msg": e.get("msg", ""), "type": e.get("type", "")} for e in exc.errors()]
+        return JSONResponse({"detail": errors}, status_code=422)
     storage = Storage(db_path)
     digest = lambda k: hashlib.sha256(k.encode()).digest()  # noqa: E731
     keys = [digest(k) for k in (api_keys or []) if len(k) >= 24]

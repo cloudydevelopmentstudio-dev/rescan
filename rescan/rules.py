@@ -18,6 +18,8 @@ import re
 import time
 from dataclasses import dataclass
 
+import regex  # the re module cannot interrupt a running search; regex takes a timeout
+
 SEVERITIES = ("info", "low", "medium", "high", "critical")
 MAX_PATTERNS, MAX_PATTERN_LEN, REGEX_BUDGET_S = 32, 512, 0.25
 
@@ -88,7 +90,7 @@ def _compile_pattern(key: str, spec: dict) -> re.Pattern[bytes]:
         alts = [re.escape(_encode(key, text))]
         if spec.get("wide"):
             alts.append(re.escape(_encode(key, text).decode().encode("utf-16-le")))
-        return re.compile(b"|".join(alts), flags)
+        return regex.compile(b"|".join(alts), flags)
     if "hex" in spec:
         tokens = str(spec["hex"]).split()
         if not 1 <= len(tokens) <= MAX_PATTERN_LEN:
@@ -101,7 +103,7 @@ def _compile_pattern(key: str, spec: dict) -> re.Pattern[bytes]:
                 parts.append(re.escape(bytes([int(t, 16)])))
             else:
                 raise RuleError(f"pattern {key}: bad hex token {t!r}")
-        return re.compile(b"".join(parts), re.DOTALL)
+        return regex.compile(b"".join(parts), re.DOTALL)
     source = str(spec["regex"])
     if not 1 <= len(source) <= MAX_PATTERN_LEN:
         raise RuleError(f"pattern {key}: regex length 1-{MAX_PATTERN_LEN}")
@@ -110,8 +112,8 @@ def _compile_pattern(key: str, spec: dict) -> re.Pattern[bytes]:
     raw = _encode(key, source)
     try:
         parsed = _sre_parse.parse(raw, flags)
-        compiled = re.compile(raw, flags)
-    except (re.error, OverflowError, RecursionError) as e:
+        compiled = regex.compile(raw, flags)
+    except (re.error, regex.error, OverflowError, RecursionError) as e:
         raise RuleError(f"pattern {key}: {e}") from None
     if _backtracks(parsed.data if hasattr(parsed, "data") else parsed):
         raise RuleError(f"pattern {key}: nested repetition or alternation inside a repetition can take exponential time; rewrite it")
@@ -137,14 +139,31 @@ def compile_rule(raw: dict) -> Rule:
     return Rule(name, severity, str(raw.get("description", ""))[:300], compiled, cond)
 
 
+def evaluate_detailed(rule: Rule, data: bytes) -> tuple[list[str] | None, bool]:
+    """(names of the patterns that matched if the condition holds, whether the time budget ran out).
+
+    Every search runs under a timeout. Refusing dangerous-looking regexes at compile time is not enough:
+    with plain re.search any unbounded repetition is quadratic on a long input (a+! over a million a),
+    and shapes like (a)*([ab]){1,20}! cost seconds on 5 KB; the fuzzer found that one. A search that
+    runs over its share of the budget is abandoned, the rule is reported as skipped, and the scan goes on.
+    """
+    deadline = time.monotonic() + REGEX_BUDGET_S * len(rule.patterns)
+    hits, timed_out = [], False
+    for key, rx in rule.patterns.items():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            timed_out = True
+            break
+        try:
+            if rx.search(data, timeout=remaining):
+                hits.append(key)
+        except TimeoutError:
+            timed_out = True
+            break
+    need = len(rule.patterns) if rule.condition == "all" else 1 if rule.condition == "any" else int(rule.condition)
+    return (hits if len(hits) >= need else None), timed_out
+
+
 def evaluate(rule: Rule, data: bytes) -> list[str] | None:
     """Names of the patterns that matched if the condition holds, else None."""
-    deadline = time.monotonic() + REGEX_BUDGET_S * len(rule.patterns)
-    hits = []
-    for key, rx in rule.patterns.items():
-        if time.monotonic() > deadline:
-            break
-        if rx.search(data):
-            hits.append(key)
-    need = len(rule.patterns) if rule.condition == "all" else 1 if rule.condition == "any" else int(rule.condition)
-    return hits if len(hits) >= need else None
+    return evaluate_detailed(rule, data)[0]
